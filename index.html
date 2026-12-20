@@ -966,6 +966,7 @@ header .wrap{max-width:1200px}
 @media(max-width:610px){#vShelf{grid-template-columns:minmax(0,1fr)}.vHeading,.vTools,.localBox{padding:14px}.vHeading p{font-size:13px}.vSelects label{flex:auto}.vSaid{gap:5px}.vSelects .radioSelect select{max-width:108px}.vActions .gc,.localTools .gc{font-size:13px;padding:9px}.vTools .rBar{gap:6px}.vTools .rChip{font-size:13px}.localFields input{flex-basis:100%}}
 
 .mealIcon{display:inline-grid;place-items:center;font-size:34px;min-width:52px;height:56px}.vTools .rBar{flex-wrap:wrap}.vFace{max-width:100%;min-width:0}.vWatch aside{min-width:0}.vWatch>div{min-width:0}.vActions{flex-wrap:wrap}.vWatch .utter b{overflow-wrap:anywhere}.localTools{margin:10px 0}.localTools small{font-size:13px;color:#4b6274}.vCard button:focus-visible{outline-offset:-3px}.localBox{scroll-margin-top:110px}
+.travelRecords{margin:14px 0;padding:12px 14px;border-radius:14px;background:#eef3f6;color:#273e56}.travelRecords summary{cursor:pointer;font-weight:700}.travelRecords p{margin:12px 0}.travelRecords textarea{width:100%;box-sizing:border-box;min-width:0;border:1px solid #b3c6d6;color:#20374f;background:white;padding:.65rem;border-radius:.7rem;resize:vertical;font-size:16px;overflow-wrap:anywhere}
 </style>
 <link rel="stylesheet" href="lessons/leaflet.css">
 </head>
@@ -3236,10 +3237,101 @@ function diary(errors=false){
  </div>
  <div class="gamePaper"><h2>存档与奖励</h2><p class="secondary">每天首次学习 +8，完成 5 次不同练习再得 12。学习路线、视频课堂、放映室、故事和游戏都算。任务首次完成另有奖励，反复点击同一道题不会重复发放。</p>
  <div class="grow">${btn('export','导出存档','mainKey')}<label class="gc lite" for="fileIn">读取存档</label><input id="fileIn" type="file" hidden accept=".json,application/json"></div>
- <div id="loadAsk"></div><p class="softfoot">换浏览器或移动网页前，先导出存档。存档包含地图红旗、日记、课程、收藏、游戏和小家布置，请勿把私人存档发给他人。支持早期版本。自带视频文件不包含在内。</p><h3>最近记录</h3>
+ ${bridgeBox()}${hasPrior()?btn('priorSave','导出合并前的本机备份','textkey'):''}<div id="loadAsk"></div><p class="softfoot">换浏览器或移动网页前，先导出存档。存档包含地图红旗、日记、课程、收藏、游戏和小家布置，请勿把私人存档发给他人。支持早期版本。自带视频文件不包含在内。</p><h3>最近记录</h3>
  <div class="recent">${db.diary.slice(0,16).map(v=>'<p><small>'+esc(v[0])+'</small>'+esc(v[1])+'</p>').join('')||'<p>从一节课或一款游戏开始吧。</p>'}</div></div></div>`;
  $('#fileIn').onchange=readFile
 }
+
+const bridgeBox=()=>`<details class="travelRecords"><summary>合并两个浏览器的学习记录</summary><p class="secondary">在原来的手账里生成进度码，在目标手账里粘贴后预览。只补入学习路线、放映室、对话题、视频、预设地图足迹和日记。同一地点已有的日记优先保留本机内容。小家、剧情、自定地点和背包仍用本机记录。</p><p class="secondary">进度码包含私人记录，只在自己的设备之间使用，请勿转发。合并之前请先暂停其他标签页里的学习，完成后刷新它们。</p>${row(btn('bridgeGive','生成进度码','lite')+btn('bridgeTake','输入进度码','lite'))}<div id="bridgeUI"></div></details>`;
+const bridgeKey='piter.beforeCombine.v1';
+function progressText(){
+ const w=db,l=CH.getState(),ids=x=>x.filter(n=>n<geoBuilt);
+ return JSON.stringify({format:'piter.study.1',steps:Object.keys(w.wins).filter(k=>/^unit\d+-\d$|^wave\.\d+\.\d$|^movie\.\d+$/.test(k)),review:w.errors.map(x=>x[2]).filter(a=>/^(step|radio):/.test(a)),days:w.days,day:w.lastDay,marks:w.marks,lessons:l.correct,retry:l.errors,videoDone:w.videoDone,videoWant:w.videoWant,airPins:w.airPins,been:ids(w.cityBeen),pins:ids(w.cityPins),notes:Object.fromEntries(Object.entries(w.cityNotes).filter(([i])=>+i<geoBuilt)),focus:w.focusLesson})
+}
+function prepareBridge(s){
+ const ok=x=>{if(!x)throw Error('record')};
+ ok(s.length<1800000);const u=JSON.parse(s);
+ ok(u?.format==='piter.study.1'&&geoValidDate(u.day)&&u.day&&Array.isArray(u.marks)&&u.marks.every(k=>typeof k==='string')&&Array.isArray(u.days)&&u.days.every(k=>!!k&&geoValidDate(k)));
+ const w=snap(db),l=snap(CH.getState()),unique=(a,b)=>[...new Set(a.concat(b))],known=n=>Number.isInteger(n)&&n>=0&&n<geoBuilt;
+ const join=(k,v,max)=>{ok(Array.isArray(v)&&v.every(n=>Number.isInteger(n)&&n>=0&&n<max));w[k]=unique(w[k],v)};
+ const counter=[w.cityBeen.length,Object.keys(w.cityNotes).length,w.gold,w.points];
+ join('cityBeen',u.been,geoBuilt);join('cityPins',u.pins,geoBuilt);w.cityPins=w.cityPins.filter(n=>!w.cityBeen.includes(n));
+ join('videoDone',u.videoDone,films.length);join('videoWant',u.videoWant,films.length);join('airPins',u.airPins,radioItems.length);
+ ok(u.notes&&typeof u.notes==='object'&&!Array.isArray(u.notes));let overlap=0;
+ for(const [id,v] of Object.entries(u.notes)){
+  ok(known(+id)&&String(+id)===id&&Array.isArray(v)&&v.length===2&&geoValidDate(v[0])&&typeof v[1]==='string'&&v[1].length<=400);
+  const prev=w.cityNotes[id];if(!prev)w.cityNotes[id]=v;
+  else{if(v[1]&&prev[1]&&prev[1]!==v[1])overlap++;w.cityNotes[id]=[prev[0]||v[0],prev[1]||v[1]]}
+ }
+ const exams=new Set(catalog.flatMap(c=>c.qs.map((_,i)=>c.id+'_'+i)));
+ ok([u.lessons,u.retry].every(arr=>Array.isArray(arr)&&arr.every(k=>exams.has(k))));
+ const oldRight=l.correct;l.correct=unique(oldRight,u.lessons);l.errors=unique(l.errors,u.retry.filter(r=>!oldRight.includes(r)));
+ const stamp=today(),pay=new Map();
+ for(let i=0;i<steps.length;i++)for(let n=0;n<3;n++)pay.set(keyPath(i,n),n===2?4:2);
+ for(let i=0;i<radioItems.length;i++)for(let n=0;n<3;n++)pay.set(radioKey(i,n),4);
+ for(let i=0;i<films.length;i++)pay.set('movie.'+i,2);
+ for(const id of u.lessons)pay.set('listen'+id,2);
+ ok(Array.isArray(u.steps)&&u.steps.every(k=>pay.has(k)));
+ const incoming=unique(u.steps,u.lessons.map(k=>'listen'+k));
+ let added=0;const beforeToday=w.dailyPoints,hasToday=w.days.includes(stamp);
+ for(const k of incoming){
+  if(w.wins[k])continue;
+  w.wins[k]=1;w.gold+=pay.get(k);w.points++;added++;
+  if(u.day===stamp&&u.marks.includes(k)&&!w.marks.includes(k)){w.marks.push(k);w.dailyPoints++}
+ }
+ w.days=unique(w.days,u.days).sort();
+ if(!hasToday&&w.dailyPoints>beforeToday)w.gold+=8;
+ if(beforeToday<5&&w.dailyPoints>=5)w.gold+=12;
+ if(added&&Number.isInteger(u.focus)&&u.focus>=0&&u.focus<72&&u.focus>w.focusLesson)w.focusLesson=u.focus;
+ ok(Array.isArray(u.review));for(const ref of u.review){
+  ok(typeof ref==='string'&&/^(step|radio):(?:0|[1-9][0-9]?):[0-2]$/.test(ref));
+  const [kind,x,y]=ref.split(':'),i=+x,n=+y,k=kind==='step'?keyPath(i,n):radioKey(i,n);
+  ok(pay.has(k));if(db.wins[k]||w.errors.some(v=>v[0]===k))continue;
+  w.errors.push([k,kind==='step'?steps[i][0]+' · '+parts[n]:radioItems[i].label+' · '+wlabels[n],ref])
+ }
+ if(added)w.diary=[ [stamp.slice(5).replace('-','.'),'合并学习记录 · '+added+' 项　+'+(w.gold-counter[2])],...w.diary].slice(0,55);
+ ok(w.gold<=1e6&&w.points<=1e6);return {w,l,added,overlap,flags:w.cityBeen.length-counter[0],notes:Object.keys(w.cityNotes).length-counter[1],delta:w.gold-counter[2]}
+}
+function bridgeAct(cmd){
+ const e=$('#bridgeUI');if(!e)return;
+ if(cmd==='bridgeTake'||cmd==='bridgeGive'){
+  const give=cmd==='bridgeGive';e.innerHTML=`<p class="secondary">${give?'请全选并复制到另一份手账。用完请关闭。':'粘贴自己生成的进度码。只在浏览器里处理。'}</p><textarea aria-label="${give?'我的进度码':'粘贴进度码'}" rows="3" autocomplete="off" spellcheck="false" maxlength="1800000" ${give?'readonly':''}></textarea>${row((give?btn('bridgeSelect','全选进度码','lite'):btn('bridgePreview','预览合并','inkKey'))+btn('bridgeClear','关闭','textkey'))}<div id="bridgePreview" role="status"></div>`;
+  const ta=e.querySelector('textarea');if(give)ta.value=progressText();ta.focus?.();if(give)ta.select?.();return
+ }
+ if(cmd==='bridgeClear'){e.innerHTML='';return}
+ if(cmd==='bridgeSelect'){e.querySelector('textarea').select?.();return}
+ const t=$('#bridgePreview'),ta=e.querySelector('textarea');if(!t||!ta)return;
+ try{
+  if(!allowed)throw Error();
+  const k='piter.ear.v2',raw=[localStorage.getItem(skillkey),localStorage.getItem(k)];
+  if(raw[0]&&JSON.stringify(JSON.parse(raw[0]))!==JSON.stringify(db)){t.textContent='其他标签页更新了内容。请刷新此页后重试。';return}
+  const {w,l,added,overlap,flags,notes,delta}=prepareBridge(ta.value.trim());
+  const check=JSON.stringify([raw,ta.value]);
+  if(cmd==='bridgePreview'){
+   session.bridgeCheck=check;
+   t.innerHTML=`<div class="gYes">将补入 ${added} 次练习、${flags} 面红旗和 ${notes} 条地点记录。合并后共 ${w.gold} 枚金币，增加 ${delta} 枚。${overlap?'有 '+overlap+' 条日记冲突，保留本机原文。':''}已完成的题不重复发奖。合并前的进度会保留一份在本机。${row(btn('bridgeConfirm','确认合并','inkKey')+btn('bridgeClear','取消','lite'))}</div>`;
+   return
+  }
+  if(cmd!=='bridgeConfirm'||check!==session.bridgeCheck||!confirmStoredState(k,raw[1])){t.textContent='进度有变化，请刷新页面后重新预览。';return}
+  if(JSON.stringify(w)===JSON.stringify(db)&&JSON.stringify(l)===JSON.stringify(CH.getState())){t.textContent='这里已经有这些记录了。';return}
+  localStorage.setItem(bridgeKey,JSON.stringify({edition:'neva.v4',world:db,story:state,ears:CH.getState()}));
+  try{localStorage.setItem(k,JSON.stringify(l));localStorage.setItem(skillkey,JSON.stringify(w))}
+  catch(e){if(raw[1]!==null)localStorage.setItem(k,raw[1]);else localStorage.removeItem(k);throw e}
+  window.location.reload()
+ }catch{t.textContent='无法合并，请核对进度码，并检查浏览器是否允许保存。原有记录已保留。'}
+}
+function confirmStoredState(k,raw){
+ if(!raw)return true;
+ const z=JSON.parse(raw),l=CH.getState();return ['correct','errors'].every(a=>JSON.stringify(z[a])===JSON.stringify(l[a]))
+}
+function hasPrior(){try{return !!localStorage.getItem(bridgeKey)}catch{return false}}
+function priorSave(){
+ const raw=localStorage.getItem(bridgeKey);if(!raw)return;
+ const url=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=document.createElement('a');
+ a.href=url;a.download='彼得堡来信-合并前备份.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000)
+}
+
+
 function exportGame(){
  const data={edition:'neva.v4',world:db,ears:CH.getState(),story:state};
  const ref=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),a=document.createElement('a');
@@ -3288,6 +3380,8 @@ function run(b){
  if(!b||b.disabled)return;
  const [cmd,...t]=b.dataset.do.split(':'),[a,c,d]=t.map(Number);
  if(['waves','rBack','rLibrary','rNext','radio','rType','rStatus','rPage','waveClear','rPin','rPlay','rPart','rChoice'].includes(cmd))return radioAction(cmd,b,a,c);
+ if(cmd.startsWith('bridge'))return bridgeAct(cmd);
+ if(cmd==='priorSave')return priorSave();
  if(cmd.startsWith('tv'))return vAct(cmd,a,b);
  if(cmd==='miniGo')return miniGo(a);
  if(cmd==='miniList')return miniMenu(a);
